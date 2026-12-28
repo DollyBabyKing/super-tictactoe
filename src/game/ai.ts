@@ -387,3 +387,26 @@ export function getBotMove(state: GameState, difficulty: Difficulty): BotMove | 
       return makeSearchMove(state, 9, 250);
   }
 }
+
+/**
+ * Computes raw heuristic advantage score from X's perspective,
+ * reusing the exact same evaluation function as the Master bot.
+ */
+export function evaluatePosition(state: GameState): number {
+  return evaluateState(state.boards, state.macroBoard, 'X');
+}
+
+/**
+ * Converts a raw advantage score into win probability percentages (0..100)
+ * for both X and O using a smooth logistic curve.
+ */
+export function getWinProbability(state: GameState): { x: number; o: number } {
+  if (state.winner === 'X') return { x: 100, o: 0 };
+  if (state.winner === 'O') return { x: 0, o: 100 };
+  if (state.winner === 'D') return { x: 50, o: 50 };
+  const raw = evaluatePosition(state);
+  const probX = 100 / (1 + Math.exp(-raw / 320));
+  const x = Math.round(Math.max(1, Math.min(99, probX)));
+  return { x, o: 100 - x };
+}
+

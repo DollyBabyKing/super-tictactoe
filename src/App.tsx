@@ -3,12 +3,13 @@ import {
   BookOpen,
   Clock,
   Globe,
+  Lightbulb,
   RotateCcw,
   Undo2,
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { getBotMove } from './game/ai';
+import { getBotMove, getWinProbability, type BotMove } from './game/ai';
 import { applyMove, createInitialState, getOpponent, isBoardFull, undoMoves } from './game/engine';
 import type {
   Difficulty,
@@ -20,6 +21,7 @@ import type {
   Theme,
 } from './game/types';
 import { OMark, StrikeLine, XMark } from './components/Marks';
+import { WinChart, type ProbPoint } from './components/WinChart';
 import { getTranslations } from './utils/i18n';
 import {
   playDrawSound,
@@ -51,6 +53,8 @@ export default function App() {
   }, [theme]);
 
   const [game, setGame] = useState<GameState>(() => createInitialState());
+  const [probHistory, setProbHistory] = useState<ProbPoint[]>([{ x: 50, o: 50 }]);
+  const [hintMove, setHintMove] = useState<BotMove | null>(null);
   const [score, setScore] = useState<SessionScore>({ X: 0, O: 0, draws: 0 });
   const [botThinking, setBotThinking] = useState(false);
   const [clocks, setClocks] = useState<{ X: number; O: number }>({
@@ -68,10 +72,14 @@ export default function App() {
 
   const commitMove = useCallback(
     (boardIndex: number, cellIndex: number) => {
+      setHintMove(null);
       setGame((prev) => {
         if (prev.winner !== null) return prev;
         const next = applyMove(prev, boardIndex, cellIndex);
         if (next === prev) return prev;
+
+        const nextProb = getWinProbability(next);
+        setProbHistory((ph) => [...ph, nextProb]);
 
         if (soundEnabled) {
           if (next.winner === 'X' || next.winner === 'O') {
@@ -141,7 +149,9 @@ export default function App() {
   const handleNewGame = useCallback(() => {
     scoredGameRef.current = false;
     setTimeoutWinner(null);
+    setHintMove(null);
     setClocks({ X: INITIAL_CLOCK_SECONDS, O: INITIAL_CLOCK_SECONDS });
+    setProbHistory([{ x: 50, o: 50 }]);
     setGame(createInitialState());
   }, []);
 
@@ -149,12 +159,20 @@ export default function App() {
     if (game.history.length === 0 || botThinking) return;
     scoredGameRef.current = false;
     setTimeoutWinner(null);
+    setHintMove(null);
     const steps =
       mode === 'bot' && game.currentPlayer === humanPlayer && game.history.length >= 2
         ? 2
         : 1;
     setGame((prev) => undoMoves(prev, steps));
+    setProbHistory((ph) => ph.slice(0, Math.max(1, ph.length - steps)));
   }, [game.history.length, game.currentPlayer, mode, humanPlayer, botThinking]);
+
+  const handleHint = useCallback(() => {
+    if (effectiveWinner !== null || isBotTurn || botThinking) return;
+    const best = getBotMove(game, 'master');
+    if (best) setHintMove(best);
+  }, [effectiveWinner, isBotTurn, botThinking, game]);
 
   const handleModeChange = (nextMode: GameMode) => {
     if (nextMode === mode) return;
@@ -166,10 +184,6 @@ export default function App() {
     if (side === humanPlayer) return;
     setHumanPlayer(side);
     handleNewGame();
-  };
-
-  const handleDifficultyChange = (nextDiff: Difficulty) => {
-    setDifficulty(nextDiff);
   };
 
   const statusText = useMemo(() => {
@@ -200,6 +214,19 @@ export default function App() {
         </div>
 
         <div className="topbar-actions">
+          <select
+            className="theme-select"
+            value={theme}
+            onChange={(e) => setTheme(e.target.value as Theme)}
+            aria-label={t.theme}
+          >
+            {(['notebook', 'dark', 'tropical', 'pixel', 'sunset'] as Theme[]).map((th) => (
+              <option key={th} value={th}>
+                {t.themes[th]}
+              </option>
+            ))}
+          </select>
+
           <button
             className={`icon-btn ${timerEnabled ? 'active' : ''}`}
             onClick={() => setTimerEnabled((v) => !v)}
@@ -230,6 +257,43 @@ export default function App() {
       </header>
 
       <main className="workspace">
+        {/* LEFT COLUMN: Real-time Win Probability Chart + Move History */}
+        <aside className="left-sidebar">
+          <WinChart points={probHistory} title={t.winChance} />
+
+          <div className="panel">
+            <h2 className="panel-title">
+              {t.history} ({game.history.length})
+            </h2>
+            {game.history.length === 0 ? (
+              <div className="status-hint">{t.noMoves}</div>
+            ) : (
+              <div className="history-list">
+                {game.history
+                  .slice()
+                  .reverse()
+                  .map((m, idx) => {
+                    const num = game.history.length - idx;
+                    return (
+                      <div key={num} className="history-item">
+                        <span>
+                          #{num}{' '}
+                          <span className={m.player === 'X' ? 'player-x' : 'player-o'}>
+                            {m.player}
+                          </span>
+                        </span>
+                        <span>
+                          {t.boardNames[m.boardIndex]} → {m.cellIndex + 1}
+                        </span>
+                      </div>
+                    );
+                  })}
+              </div>
+            )}
+          </div>
+        </aside>
+
+        {/* CENTER COLUMN: Game Board */}
         <section className="board-column">
           <div className="status-banner">
             <div className="status-main">
@@ -238,7 +302,11 @@ export default function App() {
             </div>
             {effectiveWinner === null && (
               <span className="status-hint">
-                {game.activeBoard === null ? t.freeMove : t.forcedMove(game.activeBoard)}
+                {hintMove
+                  ? t.hintLabel(t.boardNames[hintMove.boardIndex], hintMove.cellIndex + 1)
+                  : game.activeBoard === null
+                  ? t.freeMove
+                  : t.forcedMove(game.activeBoard)}
               </span>
             )}
           </div>
@@ -266,13 +334,17 @@ export default function App() {
                   {subBoard.map((cell, ci) => {
                     const isLast =
                       game.lastMove?.boardIndex === bi && game.lastMove?.cellIndex === ci;
+                    const isHint =
+                      hintMove?.boardIndex === bi && hintMove?.cellIndex === ci;
                     const disabled =
                       !isTarget || cell !== null || isBotTurn || effectiveWinner !== null;
 
                     return (
                       <button
                         key={ci}
-                        className={`cell-btn ${isLast ? 'last-move' : ''}`}
+                        className={`cell-btn ${isLast ? 'last-move' : ''} ${
+                          isHint ? 'hint-cell' : ''
+                        }`}
                         disabled={disabled}
                         onClick={() => commitMove(bi, ci)}
                         aria-label={`${t.boardNames[bi]} - ${ci + 1}`}
@@ -317,9 +389,12 @@ export default function App() {
           </div>
         </section>
 
+        {/* RIGHT COLUMN: Controls & Session Score */}
         <aside className="sidebar">
           <div className="panel">
-            <h2 className="panel-title">{t.modeLocal} / {t.modeBot}</h2>
+            <h2 className="panel-title">
+              {t.modeLocal} / {t.modeBot}
+            </h2>
             <div className="segmented">
               <button
                 className={`seg-btn ${mode === 'local' ? 'active' : ''}`}
@@ -354,12 +429,12 @@ export default function App() {
                 </div>
 
                 <span className="field-label">{t.difficulty}</span>
-                <div className="segmented four">
+                <div className="segmented">
                   {(['easy', 'medium', 'hard', 'master'] as Difficulty[]).map((d) => (
                     <button
                       key={d}
                       className={`seg-btn ${difficulty === d ? 'active' : ''}`}
-                      onClick={() => handleDifficultyChange(d)}
+                      onClick={() => setDifficulty(d)}
                     >
                       {t.diffLabels[d]}
                     </button>
@@ -371,12 +446,23 @@ export default function App() {
             <div className="control-row">
               <button
                 className="icon-btn"
+                onClick={handleHint}
+                disabled={effectiveWinner !== null || isBotTurn || botThinking}
+              >
+                <Lightbulb size={16} />
+                <span>{t.hint}</span>
+              </button>
+              <button
+                className="icon-btn"
                 onClick={handleUndo}
                 disabled={game.history.length === 0 || botThinking}
               >
                 <Undo2 size={16} />
                 <span>{t.undo}</span>
               </button>
+            </div>
+
+            <div className="control-row">
               <button className="icon-btn" onClick={handleNewGame}>
                 <RotateCcw size={16} />
                 <span>{t.newGame}</span>
@@ -419,52 +505,6 @@ export default function App() {
                   <span style={{ color: 'var(--ink-o)' }}>O</span>
                   <span>{formatClock(clocks.O)}</span>
                 </div>
-              </div>
-            )}
-          </div>
-
-          <div className="panel">
-            <h2 className="panel-title">{t.theme}</h2>
-            <div className="theme-grid">
-              {(['notebook', 'dark', 'tropical', 'pixel', 'sunset'] as Theme[]).map((th) => (
-                <button
-                  key={th}
-                  className={`seg-btn ${theme === th ? 'active' : ''}`}
-                  onClick={() => setTheme(th)}
-                >
-                  {t.themes[th]}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="panel">
-            <h2 className="panel-title">
-              {t.history} ({game.history.length})
-            </h2>
-            {game.history.length === 0 ? (
-              <div className="status-hint">{t.noMoves}</div>
-            ) : (
-              <div className="history-list">
-                {game.history
-                  .slice()
-                  .reverse()
-                  .map((m, idx) => {
-                    const num = game.history.length - idx;
-                    return (
-                      <div key={num} className="history-item">
-                        <span>
-                          #{num}{' '}
-                          <span className={m.player === 'X' ? 'player-x' : 'player-o'}>
-                            {m.player}
-                          </span>
-                        </span>
-                        <span>
-                          {t.boardNames[m.boardIndex]} → {m.cellIndex + 1}
-                        </span>
-                      </div>
-                    );
-                  })}
               </div>
             )}
           </div>
