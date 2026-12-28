@@ -405,7 +405,7 @@ export function getWinProbability(state: GameState): { x: number; o: number } {
   if (state.winner === 'O') return { x: 0, o: 100 };
   if (state.winner === 'D') return { x: 50, o: 50 };
   const raw = evaluatePosition(state);
-  const probX = 100 / (1 + Math.exp(-raw / 320));
+  const probX = 100 / (1 + Math.exp(-raw / 1000));
   const x = Math.round(Math.max(1, Math.min(99, probX)));
   return { x, o: 100 - x };
 }
