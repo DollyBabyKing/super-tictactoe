@@ -1033,3 +1033,114 @@ body[data-theme='pixel'] {
 .setup-box h3 {
   margin: 0 0 6px;
 }
+
+/* Online Multiplayer Panel */
+.online-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.online-join-row {
+  display: flex;
+  gap: 6px;
+}
+
+.online-join-row .auth-input {
+  flex: 1;
+  min-width: 0;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+.room-badge {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  background: var(--cell-bg);
+  border: 1.5px dashed var(--pencil-line);
+  border-radius: var(--radius-cell);
+}
+
+.room-code {
+  font-size: 1.25rem;
+  letter-spacing: 0.14em;
+}
+
+.room-status-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.role-pill {
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 0.85rem;
+  font-weight: 700;
+}
+
+.role-pill.x { background: rgba(29, 78, 216, 0.15); color: var(--ink-x); }
+.role-pill.o { background: rgba(220, 38, 38, 0.15); color: var(--ink-o); }
+.role-pill.spec { background: rgba(110, 104, 93, 0.18); color: var(--ink-muted); }
+
+.emoji-row {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 4px;
+}
+
+.emoji-btn {
+  font-size: 1.2rem;
+  padding: 4px 0;
+  background: var(--cell-bg);
+  border: 1.5px solid var(--pencil-soft);
+  border-radius: var(--radius-cell);
+  cursor: pointer;
+  transition: transform 0.12s ease;
+}
+
+.emoji-btn:hover {
+  transform: scale(1.15);
+  border-color: var(--pencil-line);
+}
+
+.reactions-layer {
+  position: fixed;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 12px;
+  pointer-events: none;
+  z-index: 60;
+}
+
+.floating-reaction {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  background: var(--card-bg);
+  border: 2px solid var(--pencil-line);
+  border-radius: 999px;
+  font-size: 1.35rem;
+  box-shadow: var(--shadow-paper);
+  animation: floatUp 2.6s ease-out forwards;
+}
+
+.floating-reaction small {
+  font-size: 0.8rem;
+  color: var(--ink-muted);
+}
+
+@keyframes floatUp {
+  0% { opacity: 0; transform: translateY(20px) scale(0.8); }
+  15% { opacity: 1; transform: translateY(0) scale(1.08); }
+  80% { opacity: 1; transform: translateY(-40px) scale(1); }
+  100% { opacity: 0; transform: translateY(-70px) scale(0.95); }
+}

@@ -25,14 +25,22 @@ import type {
   Theme,
 } from './game/types';
 import { AuthModal } from './components/AuthModal';
+import { MultiplayerPanel } from './components/MultiplayerPanel';
 import { OMark, StrikeLine, XMark } from './components/Marks';
 import { WinChart, type ProbPoint } from './components/WinChart';
+import {
+  createRoomChannel,
+  generateRoomCode,
+  type OnlineRole,
+  type ReactionPayload,
+} from './lib/multiplayer';
 import {
   fetchUserProfile,
   recordBotMatchResult,
   supabase,
   type UserProfile,
 } from './lib/supabase';
+import type { RealtimeChannel } from '@supabase/supabase-js';
 import { getTranslations } from './utils/i18n';
 import {
   playDrawSound,
@@ -113,6 +121,20 @@ export default function App() {
   });
   const [timeoutWinner, setTimeoutWinner] = useState<Player | null>(null);
 
+  // Online multiplayer state
+  const [roomCode, setRoomCode] = useState<string | null>(null);
+  const [onlineRole, setOnlineRole] = useState<OnlineRole>('X');
+  const [presence, setPresence] = useState({ x: false, o: false, spectators: 0 });
+  const [reactions, setReactions] = useState<ReactionPayload[]>([]);
+  const channelRef = useRef<RealtimeChannel | null>(null);
+  const clientIdRef = useRef<string>(
+    typeof crypto !== 'undefined' && crypto.randomUUID
+      ? crypto.randomUUID()
+      : Math.random().toString(36).slice(2)
+  );
+  const gameRef = useRef<GameState>(game);
+  gameRef.current = game;
+
   const scoredGameRef = useRef(false);
   const probHistoryRef = useRef<ProbPoint[]>([{ x: 50, o: 50 }]);
   probHistoryRef.current = probHistory;
@@ -179,6 +201,140 @@ export default function App() {
     },
     [soundEnabled]
   );
+
+  const pushReaction = useCallback((reaction: ReactionPayload) => {
+    setReactions((prev) => [...prev.slice(-4), reaction]);
+    window.setTimeout(() => {
+      setReactions((prev) => prev.filter((r) => r.id !== reaction.id));
+    }, 2600);
+  }, []);
+
+  const handleLeaveRoom = useCallback(() => {
+    if (channelRef.current) {
+      channelRef.current.unsubscribe();
+      channelRef.current = null;
+    }
+    setRoomCode(null);
+    setPresence({ x: false, o: false, spectators: 0 });
+    const url = new URL(window.location.href);
+    url.searchParams.delete('room');
+    window.history.replaceState({}, '', url.toString());
+  }, []);
+
+  const connectToRoom = useCallback(
+    (code: string, role: OnlineRole) => {
+      handleLeaveRoom();
+      const upper = code.toUpperCase();
+      setMode('online');
+      setRoomCode(upper);
+      setOnlineRole(role);
+      scoredGameRef.current = false;
+      setTimeoutWinner(null);
+      setHintMove(null);
+      setReplayStep(null);
+      setProbHistory([{ x: 50, o: 50 }]);
+      setMoveQualities([]);
+      setGame(createInitialState());
+
+      const channel = createRoomChannel(upper, role, clientIdRef.current, {
+        onMove: (bi, ci) => {
+          commitMove(bi, ci);
+        },
+        onReset: () => {
+          scoredGameRef.current = false;
+          setTimeoutWinner(null);
+          setHintMove(null);
+          setReplayStep(null);
+          setProbHistory([{ x: 50, o: 50 }]);
+          setMoveQualities([]);
+          setGame(createInitialState());
+        },
+        onReaction: (reaction) => {
+          pushReaction(reaction);
+        },
+        onSyncRequest: () => {
+          if (gameRef.current.history.length > 0 && channelRef.current) {
+            channelRef.current.send({
+              type: 'broadcast',
+              event: 'sync_state',
+              payload: { history: gameRef.current.history },
+            });
+          }
+        },
+        onSyncState: (history) => {
+          if (history.length > gameRef.current.history.length) {
+            let next = createInitialState();
+            const probs: ProbPoint[] = [{ x: 50, o: 50 }];
+            const quals: MoveQuality[] = [];
+            for (const m of history) {
+              const prevP = probs[probs.length - 1];
+              const p = next.currentPlayer;
+              next = applyMove(next, m.boardIndex, m.cellIndex);
+              const nextP = getWinProbability(next);
+              probs.push(nextP);
+              quals.push(getMoveQuality(p, prevP, nextP));
+            }
+            setGame(next);
+            setProbHistory(probs);
+            setMoveQualities(quals);
+          }
+        },
+        onPresenceChange: (p) => {
+          setPresence(p);
+        },
+      });
+      channelRef.current = channel;
+    },
+    [handleLeaveRoom, commitMove, pushReaction]
+  );
+
+  const handleCreateRoom = useCallback(() => {
+    const code = generateRoomCode();
+    connectToRoom(code, 'X');
+    const url = new URL(window.location.href);
+    url.searchParams.set('room', code);
+    window.history.replaceState({}, '', url.toString());
+  }, [connectToRoom]);
+
+  const handleJoinRoom = useCallback(
+    (code: string, asSpectator = false) => {
+      connectToRoom(code, asSpectator ? 'spectator' : 'O');
+      const url = new URL(window.location.href);
+      url.searchParams.set('room', code.toUpperCase());
+      window.history.replaceState({}, '', url.toString());
+    },
+    [connectToRoom]
+  );
+
+  const handleSendReaction = useCallback(
+    (emoji: string) => {
+      const sender = profile?.username ?? (onlineRole === 'spectator' ? '👁' : onlineRole);
+      const reaction: ReactionPayload = {
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        emoji,
+        sender,
+      };
+      pushReaction(reaction);
+      channelRef.current?.send({
+        type: 'broadcast',
+        event: 'reaction',
+        payload: reaction,
+      });
+    },
+    [profile, onlineRole, pushReaction]
+  );
+
+  // Auto-join room if ?room=CODE is present in URL
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const code = params.get('room');
+    if (code && supabase) {
+      connectToRoom(code, 'O');
+    }
+    return () => {
+      channelRef.current?.unsubscribe();
+    };
+  }, [connectToRoom]);
 
   // Update session score once when a game finishes (+ save bot stats to Supabase)
   useEffect(() => {
@@ -256,7 +412,27 @@ export default function App() {
     setProbHistory([{ x: 50, o: 50 }]);
     setMoveQualities([]);
     setGame(createInitialState());
-  }, []);
+    if (mode === 'online' && channelRef.current) {
+      channelRef.current.send({ type: 'broadcast', event: 'reset', payload: {} });
+    }
+  }, [mode]);
+
+  const handleCellClick = useCallback(
+    (bi: number, ci: number) => {
+      if (mode === 'online') {
+        if (!roomCode || onlineRole === 'spectator' || game.currentPlayer !== onlineRole) return;
+        commitMove(bi, ci);
+        channelRef.current?.send({
+          type: 'broadcast',
+          event: 'move',
+          payload: { boardIndex: bi, cellIndex: ci, player: game.currentPlayer },
+        });
+        return;
+      }
+      commitMove(bi, ci);
+    },
+    [mode, roomCode, onlineRole, game.currentPlayer, commitMove]
+  );
 
   const handleUndo = useCallback(() => {
     if (game.history.length === 0 || botThinking) return;
@@ -467,13 +643,19 @@ export default function App() {
                       !isReplaying &&
                       hintMove?.boardIndex === bi &&
                       hintMove?.cellIndex === ci;
+                    const isOnlineBlocked =
+                      mode === 'online' &&
+                      (!roomCode ||
+                        onlineRole === 'spectator' ||
+                        displayGame.currentPlayer !== onlineRole);
                     const disabled =
                       isReplaying ||
                       !isTarget ||
                       cell !== null ||
                       isBotTurn ||
                       effectiveWinner !== null ||
-                      mode === 'bot-vs-bot';
+                      mode === 'bot-vs-bot' ||
+                      isOnlineBlocked;
 
                     return (
                       <button
@@ -482,7 +664,7 @@ export default function App() {
                           isHint ? 'hint-cell' : ''
                         }`}
                         disabled={disabled}
-                        onClick={() => commitMove(bi, ci)}
+                        onClick={() => handleCellClick(bi, ci)}
                         aria-label={`${t.boardNames[bi]} - ${ci + 1}`}
                       >
                         {cell === 'X' && <XMark />}
@@ -579,7 +761,7 @@ export default function App() {
         <aside className="sidebar">
           <div className="panel">
             <h2 className="panel-title">{t.modeLocal} / {t.modeBot}</h2>
-            <div className="segmented three">
+            <div className="segmented">
               <button
                 className={`seg-btn ${mode === 'local' ? 'active' : ''}`}
                 onClick={() => handleModeChange('local')}
@@ -598,7 +780,26 @@ export default function App() {
               >
                 {t.modeBotVsBot}
               </button>
+              <button
+                className={`seg-btn ${mode === 'online' ? 'active' : ''}`}
+                onClick={() => handleModeChange('online')}
+              >
+                {lang === 'fr' ? '🌐 En ligne' : '🌐 Online'}
+              </button>
             </div>
+
+            {mode === 'online' && (
+              <MultiplayerPanel
+                lang={lang}
+                roomCode={roomCode}
+                role={onlineRole}
+                presence={presence}
+                onCreateRoom={handleCreateRoom}
+                onJoinRoom={handleJoinRoom}
+                onLeaveRoom={handleLeaveRoom}
+                onSendReaction={handleSendReaction}
+              />
+            )}
 
             {mode === 'bot' && (
               <>
@@ -783,6 +984,16 @@ export default function App() {
           </div>
         </div>
       )}
+      {reactions.length > 0 && (
+        <div className="reactions-layer" aria-live="polite">
+          {reactions.map((r) => (
+            <span key={r.id} className="floating-reaction">
+              {r.emoji} <small>{r.sender}</small>
+            </span>
+          ))}
+        </div>
+      )}
+
       {showAuth && (
         <AuthModal
           lang={lang}

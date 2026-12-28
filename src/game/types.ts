@@ -3,7 +3,7 @@ export type CellValue = Player | null;
 export type BoardStatus = Player | 'D' | null; // 'D' = Draw (égalité)
 
 export type Difficulty = 'easy' | 'medium' | 'hard' | 'master';
-export type GameMode = 'local' | 'bot' | 'bot-vs-bot';
+export type GameMode = 'local' | 'bot' | 'bot-vs-bot' | 'online';
 export type Language = 'fr' | 'en';
 export type Theme = 'notebook' | 'dark' | 'tropical' | 'pixel' | 'sunset';
 export type MoveQuality = 'brilliant' | 'good' | 'inaccuracy' | 'blunder';
