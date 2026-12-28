@@ -1,14 +1,22 @@
-import type { Difficulty, Language } from '../game/types';
+import type { Difficulty, Language, Theme } from '../game/types';
 
 export const TRANSLATIONS = {
   fr: {
     title: 'Super Tic-Tac-Toe',
-    subtitle: 'Édition Carnet',
+    subtitle: 'Édition Multi-Thèmes',
+    theme: 'Thème',
+    themes: {
+      notebook: '📓 Carnet',
+      dark: '🌙 Sombre',
+      tropical: '🌴 Tropical',
+      pixel: '👾 Pixel Art',
+      sunset: '🌅 Coucher de soleil',
+    } as Record<Theme, string>,
     turn: (p: 'X' | 'O') => `Tour de ${p}`,
     botThinking: 'Le bot réfléchit…',
     winner: (p: 'X' | 'O') => `Bravo ! ${p} remporte la partie !`,
     draw: 'Égalité parfaite !',
-    freeMove: 'Coup libre : choisis n’importe quelle grande case disponible',
+    freeMove: 'Coup libre : choisis n’importe quelle grande case non pleine',
     forcedMove: (n: number) => `Grande case imposée : #${n + 1}`,
     modeLocal: '2 Joueurs',
     modeBot: 'Vs Bot',
@@ -36,9 +44,9 @@ export const TRANSLATIONS = {
     rulesTitle: 'Comment jouer ?',
     rulesItems: [
       'Chaque grande case contient un petit morpion (3×3).',
-      'La petite case où tu joues détermine la grande case où ton adversaire doit jouer au tour suivant.',
-      'Gagne une petite case en alignant 3 symboles : elle est alors barrée et acquise.',
-      'Si une grande case est déjà gagnée ou pleine (égalité), l’adversaire peut jouer librement dans n’importe quelle autre grande case ouverte.',
+      'La petite case où tu joues envoie ton adversaire dans la grande case correspondante au tour suivant.',
+      'Gagne une petite case en alignant 3 symboles : elle reste acquise au premier joueur qui la gagne, mais on peut encore jouer dans ses cases vides !',
+      'Ce n’est que lorsqu’une grande case est complètement pleine que l’adversaire obtient un coup libre dans n’importe quelle autre grande case non pleine.',
       'Aligne 3 grandes cases pour remporter la partie !',
     ],
     timeOut: (p: 'X' | 'O') => `Temps écoulé ! ${p} gagne !`,
@@ -46,12 +54,20 @@ export const TRANSLATIONS = {
   },
   en: {
     title: 'Super Tic-Tac-Toe',
-    subtitle: 'Notebook Edition',
+    subtitle: 'Multi-Theme Edition',
+    theme: 'Theme',
+    themes: {
+      notebook: '📓 Notebook',
+      dark: '🌙 Dark',
+      tropical: '🌴 Tropical',
+      pixel: '👾 Pixel Art',
+      sunset: '🌅 Sunset',
+    } as Record<Theme, string>,
     turn: (p: 'X' | 'O') => `${p}'s turn`,
     botThinking: 'Bot is thinking…',
     winner: (p: 'X' | 'O') => `Well played! ${p} wins the game!`,
     draw: 'Perfect draw!',
-    freeMove: 'Free move: pick any open big board',
+    freeMove: 'Free move: pick any non-full big board',
     forcedMove: (n: number) => `Forced big board: #${n + 1}`,
     modeLocal: '2 Players',
     modeBot: 'Vs Bot',
@@ -80,8 +96,8 @@ export const TRANSLATIONS = {
     rulesItems: [
       'Each big cell contains a small 3×3 tic-tac-toe board.',
       'The small cell you play sends your opponent to the matching big board on the next turn.',
-      'Win a small board by lining up 3 symbols: it gets crossed out and claimed.',
-      'If sent to a big board that is already won or full (draw), your opponent gets a free move on any open big board.',
+      'Win a small board by lining up 3 symbols: it stays claimed by its first winner, but empty cells inside remain playable!',
+      'Only when a big board is completely full does your opponent get a free move on any other non-full big board.',
       'Line up 3 big boards to win the game!',
     ],
     timeOut: (p: 'X' | 'O') => `Time's up! ${p} wins!`,

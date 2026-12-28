@@ -5,6 +5,7 @@ export type BoardStatus = Player | 'D' | null; // 'D' = Draw (égalité)
 export type Difficulty = 'easy' | 'medium' | 'hard' | 'master';
 export type GameMode = 'local' | 'bot';
 export type Language = 'fr' | 'en';
+export type Theme = 'notebook' | 'dark' | 'tropical' | 'pixel' | 'sunset';
 
 export interface Move {
   boardIndex: number; // 0..8

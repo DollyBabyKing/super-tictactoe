@@ -119,7 +119,7 @@ interface SearchState {
 
 function listMoves(s: SearchState): BotMove[] {
   const moves: BotMove[] = [];
-  if (s.activeBoard !== null && s.macroBoard[s.activeBoard] === null) {
+  if (s.activeBoard !== null && !isBoardFull(s.boards[s.activeBoard])) {
     const b = s.boards[s.activeBoard];
     for (let c = 0; c < 9; c++) {
       if (b[c] === null) moves.push({ boardIndex: s.activeBoard, cellIndex: c });
@@ -127,8 +127,8 @@ function listMoves(s: SearchState): BotMove[] {
     return moves;
   }
   for (let bi = 0; bi < 9; bi++) {
-    if (s.macroBoard[bi] !== null) continue;
     const b = s.boards[bi];
+    if (isBoardFull(b)) continue;
     for (let c = 0; c < 9; c++) {
       if (b[c] === null) moves.push({ boardIndex: bi, cellIndex: c });
     }
@@ -139,22 +139,26 @@ function listMoves(s: SearchState): BotMove[] {
 function scoreMoveOrdering(s: SearchState, m: BotMove, player: Player): number {
   const opp = getOpponent(player);
   const b = s.boards[m.boardIndex];
+  const isUnclaimed = s.macroBoard[m.boardIndex] === null;
   let priority = CELL_WEIGHTS[m.cellIndex] * 2;
 
-  if (isWinningMoveOnBoard(b, m.cellIndex, player)) {
-    priority += 500;
-    const prev = s.macroBoard[m.boardIndex];
-    s.macroBoard[m.boardIndex] = player;
-    if (checkLineWin(s.macroBoard)) priority += 10000;
-    s.macroBoard[m.boardIndex] = prev;
-  } else if (isWinningMoveOnBoard(b, m.cellIndex, opp)) {
-    priority += 250;
+  if (isUnclaimed) {
+    if (isWinningMoveOnBoard(b, m.cellIndex, player)) {
+      priority += 500;
+      s.macroBoard[m.boardIndex] = player;
+      if (checkLineWin(s.macroBoard)) priority += 10000;
+      s.macroBoard[m.boardIndex] = null;
+    } else if (isWinningMoveOnBoard(b, m.cellIndex, opp)) {
+      priority += 250;
+    }
+  } else {
+    priority -= 20; // Slightly deprioritize moves in already-won boards
   }
 
-  // Prefer not giving opponent a free move or a board where they can immediately win
-  if (s.macroBoard[m.cellIndex] !== null) {
+  // Prefer not giving opponent a free move or sending them to an unclaimed board with immediate win
+  if (isBoardFull(s.boards[m.cellIndex])) {
     priority -= 120;
-  } else if (hasImmediateWin(s.boards[m.cellIndex], opp)) {
+  } else if (s.macroBoard[m.cellIndex] === null && hasImmediateWin(s.boards[m.cellIndex], opp)) {
     priority -= 90;
   }
 
@@ -281,13 +285,15 @@ function makeSearchMove(
       const prevMacro = s.macroBoard[m.boardIndex];
       s.boards[m.boardIndex][m.cellIndex] = currentPlayer;
 
-      if (checkLineWin(s.boards[m.boardIndex])) {
-        s.macroBoard[m.boardIndex] = currentPlayer;
-      } else if (isBoardFull(s.boards[m.boardIndex])) {
-        s.macroBoard[m.boardIndex] = 'D';
+      if (prevMacro === null) {
+        if (checkLineWin(s.boards[m.boardIndex])) {
+          s.macroBoard[m.boardIndex] = currentPlayer;
+        } else if (isBoardFull(s.boards[m.boardIndex])) {
+          s.macroBoard[m.boardIndex] = 'D';
+        }
       }
 
-      s.activeBoard = s.macroBoard[m.cellIndex] === null ? m.cellIndex : null;
+      s.activeBoard = !isBoardFull(s.boards[m.cellIndex]) ? m.cellIndex : null;
 
       const val = alphaBeta(depth - 1, alpha, beta, !maximizing);
 
@@ -324,13 +330,15 @@ function makeSearchMove(
       const prevMacro = s.macroBoard[m.boardIndex];
       s.boards[m.boardIndex][m.cellIndex] = rootPlayer;
 
-      if (checkLineWin(s.boards[m.boardIndex])) {
-        s.macroBoard[m.boardIndex] = rootPlayer;
-      } else if (isBoardFull(s.boards[m.boardIndex])) {
-        s.macroBoard[m.boardIndex] = 'D';
+      if (prevMacro === null) {
+        if (checkLineWin(s.boards[m.boardIndex])) {
+          s.macroBoard[m.boardIndex] = rootPlayer;
+        } else if (isBoardFull(s.boards[m.boardIndex])) {
+          s.macroBoard[m.boardIndex] = 'D';
+        }
       }
 
-      s.activeBoard = s.macroBoard[m.cellIndex] === null ? m.cellIndex : null;
+      s.activeBoard = !isBoardFull(s.boards[m.cellIndex]) ? m.cellIndex : null;
 
       const score = alphaBeta(depth - 1, alpha, beta, false);
 

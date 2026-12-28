@@ -51,7 +51,7 @@ export function getLegalMoves(state: GameState): { boardIndex: number; cellIndex
   if (state.winner !== null) return [];
   const moves: { boardIndex: number; cellIndex: number }[] = [];
 
-  if (state.activeBoard !== null && state.macroBoard[state.activeBoard] === null) {
+  if (state.activeBoard !== null && !isBoardFull(state.boards[state.activeBoard])) {
     const b = state.boards[state.activeBoard];
     for (let c = 0; c < 9; c++) {
       if (b[c] === null) moves.push({ boardIndex: state.activeBoard, cellIndex: c });
@@ -60,8 +60,8 @@ export function getLegalMoves(state: GameState): { boardIndex: number; cellIndex
   }
 
   for (let bi = 0; bi < 9; bi++) {
-    if (state.macroBoard[bi] !== null) continue;
     const b = state.boards[bi];
+    if (isBoardFull(b)) continue;
     for (let c = 0; c < 9; c++) {
       if (b[c] === null) moves.push({ boardIndex: bi, cellIndex: c });
     }
@@ -72,7 +72,6 @@ export function getLegalMoves(state: GameState): { boardIndex: number; cellIndex
 export function applyMove(state: GameState, boardIndex: number, cellIndex: number): GameState {
   if (state.winner !== null) return state;
   if (state.activeBoard !== null && state.activeBoard !== boardIndex) return state;
-  if (state.macroBoard[boardIndex] !== null) return state;
   if (state.boards[boardIndex][cellIndex] !== null) return state;
 
   const boards = state.boards.map((b, i) => (i === boardIndex ? b.slice() : b));
@@ -81,12 +80,15 @@ export function applyMove(state: GameState, boardIndex: number, cellIndex: numbe
   const macroBoard = state.macroBoard.slice();
   const subWinLines = state.subWinLines.slice();
 
-  const subWin = checkLineWin(boards[boardIndex]);
-  if (subWin) {
-    macroBoard[boardIndex] = subWin.winner;
-    subWinLines[boardIndex] = subWin.line;
-  } else if (isBoardFull(boards[boardIndex])) {
-    macroBoard[boardIndex] = 'D';
+  // Only claim a sub-board if it hasn't been won or drawn yet
+  if (macroBoard[boardIndex] === null) {
+    const subWin = checkLineWin(boards[boardIndex]);
+    if (subWin) {
+      macroBoard[boardIndex] = subWin.winner;
+      subWinLines[boardIndex] = subWin.line;
+    } else if (isBoardFull(boards[boardIndex])) {
+      macroBoard[boardIndex] = 'D';
+    }
   }
 
   let winner: BoardStatus = null;
@@ -99,8 +101,9 @@ export function applyMove(state: GameState, boardIndex: number, cellIndex: numbe
     winner = 'D';
   }
 
+  // Opponent is sent to cellIndex unless that sub-board is completely full
   const nextActiveBoard =
-    winner !== null ? null : macroBoard[cellIndex] === null ? cellIndex : null;
+    winner !== null ? null : !isBoardFull(boards[cellIndex]) ? cellIndex : null;
 
   const move: Move = { boardIndex, cellIndex, player: state.currentPlayer };
 

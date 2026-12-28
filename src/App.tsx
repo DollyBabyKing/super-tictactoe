@@ -9,7 +9,7 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { getBotMove } from './game/ai';
-import { applyMove, createInitialState, getOpponent, undoMoves } from './game/engine';
+import { applyMove, createInitialState, getOpponent, isBoardFull, undoMoves } from './game/engine';
 import type {
   Difficulty,
   GameMode,
@@ -17,6 +17,7 @@ import type {
   Language,
   Player,
   SessionScore,
+  Theme,
 } from './game/types';
 import { OMark, StrikeLine, XMark } from './components/Marks';
 import { getTranslations } from './utils/i18n';
@@ -37,12 +38,17 @@ function formatClock(sec: number): string {
 
 export default function App() {
   const [lang, setLang] = useState<Language>('fr');
+  const [theme, setTheme] = useState<Theme>('notebook');
   const [mode, setMode] = useState<GameMode>('bot');
   const [difficulty, setDifficulty] = useState<Difficulty>('hard');
   const [humanPlayer, setHumanPlayer] = useState<Player>('X');
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [timerEnabled, setTimerEnabled] = useState(false);
   const [showRules, setShowRules] = useState(false);
+
+  useEffect(() => {
+    document.body.dataset.theme = theme;
+  }, [theme]);
 
   const [game, setGame] = useState<GameState>(() => createInitialState());
   const [score, setScore] = useState<SessionScore>({ X: 0, O: 0, draws: 0 });
@@ -242,7 +248,7 @@ export default function App() {
               const subStatus = game.macroBoard[bi];
               const isTarget =
                 effectiveWinner === null &&
-                subStatus === null &&
+                !isBoardFull(subBoard) &&
                 (game.activeBoard === null || game.activeBoard === bi);
 
               const subClass = [
@@ -418,6 +424,21 @@ export default function App() {
           </div>
 
           <div className="panel">
+            <h2 className="panel-title">{t.theme}</h2>
+            <div className="theme-grid">
+              {(['notebook', 'dark', 'tropical', 'pixel', 'sunset'] as Theme[]).map((th) => (
+                <button
+                  key={th}
+                  className={`seg-btn ${theme === th ? 'active' : ''}`}
+                  onClick={() => setTheme(th)}
+                >
+                  {t.themes[th]}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="panel">
             <h2 className="panel-title">
               {t.history} ({game.history.length})
             </h2>
@@ -449,6 +470,30 @@ export default function App() {
           </div>
         </aside>
       </main>
+
+      {(effectiveWinner === 'X' || effectiveWinner === 'O') && (
+        <div className="confetti-layer" aria-hidden="true">
+          {Array.from({ length: 28 }).map((_, i) => (
+            <span
+              key={i}
+              className="confetti-piece"
+              style={{
+                left: `${(i * 3.6 + 2) % 98}%`,
+                backgroundColor:
+                  i % 3 === 0
+                    ? effectiveWinner === 'X'
+                      ? 'var(--ink-x)'
+                      : 'var(--ink-o)'
+                    : i % 3 === 1
+                    ? '#facc15'
+                    : '#34d399',
+                animationDelay: `${(i % 7) * 0.14}s`,
+                animationDuration: `${2.1 + (i % 5) * 0.28}s`,
+              }}
+            />
+          ))}
+        </div>
+      )}
 
       {showRules && (
         <div className="modal-backdrop" onClick={() => setShowRules(false)}>
