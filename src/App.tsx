@@ -8,6 +8,7 @@ import {
   Play,
   RotateCcw,
   Undo2,
+  User,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -23,8 +24,15 @@ import type {
   SessionScore,
   Theme,
 } from './game/types';
+import { AuthModal } from './components/AuthModal';
 import { OMark, StrikeLine, XMark } from './components/Marks';
 import { WinChart, type ProbPoint } from './components/WinChart';
+import {
+  fetchUserProfile,
+  recordBotMatchResult,
+  supabase,
+  type UserProfile,
+} from './lib/supabase';
 import { getTranslations } from './utils/i18n';
 import {
   playDrawSound,
@@ -60,6 +68,33 @@ export default function App() {
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [timerEnabled, setTimerEnabled] = useState(false);
   const [showRules, setShowRules] = useState(false);
+  const [showAuth, setShowAuth] = useState(false);
+  const [profile, setProfile] = useState<UserProfile | null>(null);
+
+  const refreshProfile = useCallback(async () => {
+    if (!supabase) {
+      setProfile(null);
+      return;
+    }
+    const { data } = await supabase.auth.getUser();
+    if (data.user) {
+      const p = await fetchUserProfile(data.user.id);
+      setProfile(p);
+    } else {
+      setProfile(null);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!supabase) return;
+    refreshProfile();
+    const { data: listener } = supabase.auth.onAuthStateChange(() => {
+      refreshProfile();
+    });
+    return () => {
+      listener.subscription.unsubscribe();
+    };
+  }, [refreshProfile]);
 
   useEffect(() => {
     document.body.dataset.theme = theme;
@@ -145,7 +180,7 @@ export default function App() {
     [soundEnabled]
   );
 
-  // Update session score once when a game finishes
+  // Update session score once when a game finishes (+ save bot stats to Supabase)
   useEffect(() => {
     if (effectiveWinner !== null && !scoredGameRef.current) {
       scoredGameRef.current = true;
@@ -154,8 +189,17 @@ export default function App() {
         if (effectiveWinner === 'O') return { ...prev, O: prev.O + 1 };
         return { ...prev, draws: prev.draws + 1 };
       });
+      if (profile && mode === 'bot') {
+        const outcome =
+          effectiveWinner === 'D'
+            ? 'draw'
+            : effectiveWinner === humanPlayer
+            ? 'win'
+            : 'loss';
+        recordBotMatchResult(profile.id, difficulty, outcome).catch(() => {});
+      }
     }
-  }, [effectiveWinner]);
+  }, [effectiveWinner, profile, mode, humanPlayer, difficulty]);
 
   // Bot turn scheduler
   useEffect(() => {
@@ -314,6 +358,13 @@ export default function App() {
           <button className="icon-btn" onClick={() => setShowRules(true)}>
             <BookOpen size={17} />
             <span>{t.rules}</span>
+          </button>
+          <button
+            className={`icon-btn ${profile ? 'active' : ''}`}
+            onClick={() => setShowAuth(true)}
+          >
+            <User size={17} />
+            <span>{profile ? profile.username : lang === 'fr' ? 'Compte' : 'Account'}</span>
           </button>
         </div>
       </header>
@@ -731,6 +782,14 @@ export default function App() {
             </button>
           </div>
         </div>
+      )}
+      {showAuth && (
+        <AuthModal
+          lang={lang}
+          profile={profile}
+          onClose={() => setShowAuth(false)}
+          onRefreshProfile={refreshProfile}
+        />
       )}
     </div>
   );
