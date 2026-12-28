@@ -410,3 +410,21 @@ export function getWinProbability(state: GameState): { x: number; o: number } {
   return { x, o: 100 - x };
 }
 
+/**
+ * Classifies a move based on how much the moving player's win probability changed.
+ */
+export function getMoveQuality(
+  player: Player,
+  prevProb: { x: number; o: number },
+  nextProb: { x: number; o: number }
+): 'brilliant' | 'good' | 'inaccuracy' | 'blunder' {
+  const before = player === 'X' ? prevProb.x : prevProb.o;
+  const after = player === 'X' ? nextProb.x : nextProb.o;
+  const delta = after - before;
+
+  if (delta >= 12) return 'brilliant';
+  if (delta >= -4) return 'good';
+  if (delta >= -12) return 'inaccuracy';
+  return 'blunder';
+}
+

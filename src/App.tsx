@@ -4,18 +4,21 @@ import {
   Clock,
   Globe,
   Lightbulb,
+  Pause,
+  Play,
   RotateCcw,
   Undo2,
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { getBotMove, getWinProbability, type BotMove } from './game/ai';
+import { getBotMove, getMoveQuality, getWinProbability, type BotMove } from './game/ai';
 import { applyMove, createInitialState, getOpponent, isBoardFull, undoMoves } from './game/engine';
 import type {
   Difficulty,
   GameMode,
   GameState,
   Language,
+  MoveQuality,
   Player,
   SessionScore,
   Theme,
@@ -32,6 +35,13 @@ import {
 
 const INITIAL_CLOCK_SECONDS = 180; // 3 minutes per player when timer is enabled
 
+const QUALITY_SYMBOL: Record<MoveQuality, string> = {
+  brilliant: '!!',
+  good: '✓',
+  inaccuracy: '?!',
+  blunder: '??',
+};
+
 function formatClock(sec: number): string {
   const m = Math.floor(sec / 60);
   const s = sec % 60;
@@ -43,6 +53,9 @@ export default function App() {
   const [theme, setTheme] = useState<Theme>('notebook');
   const [mode, setMode] = useState<GameMode>('bot');
   const [difficulty, setDifficulty] = useState<Difficulty>('hard');
+  const [botXDiff, setBotXDiff] = useState<Difficulty>('hard');
+  const [botODiff, setBotODiff] = useState<Difficulty>('master');
+  const [botPaused, setBotPaused] = useState(false);
   const [humanPlayer, setHumanPlayer] = useState<Player>('X');
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [timerEnabled, setTimerEnabled] = useState(false);
@@ -54,6 +67,8 @@ export default function App() {
 
   const [game, setGame] = useState<GameState>(() => createInitialState());
   const [probHistory, setProbHistory] = useState<ProbPoint[]>([{ x: 50, o: 50 }]);
+  const [moveQualities, setMoveQualities] = useState<MoveQuality[]>([]);
+  const [replayStep, setReplayStep] = useState<number | null>(null);
   const [hintMove, setHintMove] = useState<BotMove | null>(null);
   const [score, setScore] = useState<SessionScore>({ X: 0, O: 0, draws: 0 });
   const [botThinking, setBotThinking] = useState(false);
@@ -64,22 +79,53 @@ export default function App() {
   const [timeoutWinner, setTimeoutWinner] = useState<Player | null>(null);
 
   const scoredGameRef = useRef(false);
+  const probHistoryRef = useRef<ProbPoint[]>([{ x: 50, o: 50 }]);
+  probHistoryRef.current = probHistory;
+
   const t = useMemo(() => getTranslations(lang), [lang]);
 
   const effectiveWinner = timeoutWinner ?? game.winner;
+  const isReplaying = replayStep !== null && replayStep < game.history.length;
+
   const isBotTurn =
-    mode === 'bot' && effectiveWinner === null && game.currentPlayer !== humanPlayer;
+    effectiveWinner === null &&
+    !isReplaying &&
+    ((mode === 'bot' && game.currentPlayer !== humanPlayer) ||
+      (mode === 'bot-vs-bot' && !botPaused));
+
+  const displayGame = useMemo(() => {
+    if (replayStep === null || replayStep >= game.history.length) return game;
+    let s = createInitialState();
+    for (let i = 0; i < replayStep; i++) {
+      const m = game.history[i];
+      s = applyMove(s, m.boardIndex, m.cellIndex);
+    }
+    return s;
+  }, [game, replayStep]);
+
+  const displayProbHistory = useMemo(() => {
+    if (replayStep === null || replayStep >= game.history.length) return probHistory;
+    return probHistory.slice(0, replayStep + 1);
+  }, [probHistory, replayStep, game.history.length]);
 
   const commitMove = useCallback(
     (boardIndex: number, cellIndex: number) => {
       setHintMove(null);
+      setReplayStep(null);
       setGame((prev) => {
         if (prev.winner !== null) return prev;
         const next = applyMove(prev, boardIndex, cellIndex);
         if (next === prev) return prev;
 
+        const prevProb = probHistoryRef.current[probHistoryRef.current.length - 1] ?? {
+          x: 50,
+          o: 50,
+        };
         const nextProb = getWinProbability(next);
+        const quality = getMoveQuality(prev.currentPlayer, prevProb, nextProb);
+
         setProbHistory((ph) => [...ph, nextProb]);
+        setMoveQualities((mq) => [...mq, quality]);
 
         if (soundEnabled) {
           if (next.winner === 'X' || next.winner === 'O') {
@@ -111,27 +157,37 @@ export default function App() {
     }
   }, [effectiveWinner]);
 
-  // Bot turn scheduler (brief delay so animation feels natural)
+  // Bot turn scheduler
   useEffect(() => {
     if (!isBotTurn) {
       setBotThinking(false);
       return;
     }
     setBotThinking(true);
+    const activeDiff =
+      mode === 'bot-vs-bot'
+        ? game.currentPlayer === 'X'
+          ? botXDiff
+          : botODiff
+        : difficulty;
+    const delay = mode === 'bot-vs-bot' ? 350 : 180;
+
     const id = window.setTimeout(() => {
-      const move = getBotMove(game, difficulty);
+      const move = getBotMove(game, activeDiff);
       if (move) {
         commitMove(move.boardIndex, move.cellIndex);
       }
       setBotThinking(false);
-    }, 180);
+    }, delay);
 
     return () => window.clearTimeout(id);
-  }, [isBotTurn, game, difficulty, commitMove]);
+  }, [isBotTurn, game, mode, difficulty, botXDiff, botODiff, commitMove]);
 
   // Optional chess clock
   useEffect(() => {
-    if (!timerEnabled || effectiveWinner !== null || game.history.length === 0) return;
+    if (!timerEnabled || effectiveWinner !== null || game.history.length === 0 || isReplaying) {
+      return;
+    }
     const id = window.setInterval(() => {
       setClocks((prev) => {
         const p = game.currentPlayer;
@@ -144,14 +200,17 @@ export default function App() {
       });
     }, 1000);
     return () => window.clearInterval(id);
-  }, [timerEnabled, effectiveWinner, game.currentPlayer, game.history.length, timeoutWinner, soundEnabled]);
+  }, [timerEnabled, effectiveWinner, game.currentPlayer, game.history.length, timeoutWinner, soundEnabled, isReplaying]);
 
   const handleNewGame = useCallback(() => {
     scoredGameRef.current = false;
     setTimeoutWinner(null);
     setHintMove(null);
+    setReplayStep(null);
+    setBotPaused(false);
     setClocks({ X: INITIAL_CLOCK_SECONDS, O: INITIAL_CLOCK_SECONDS });
     setProbHistory([{ x: 50, o: 50 }]);
+    setMoveQualities([]);
     setGame(createInitialState());
   }, []);
 
@@ -160,19 +219,21 @@ export default function App() {
     scoredGameRef.current = false;
     setTimeoutWinner(null);
     setHintMove(null);
+    setReplayStep(null);
     const steps =
       mode === 'bot' && game.currentPlayer === humanPlayer && game.history.length >= 2
         ? 2
         : 1;
     setGame((prev) => undoMoves(prev, steps));
     setProbHistory((ph) => ph.slice(0, Math.max(1, ph.length - steps)));
+    setMoveQualities((mq) => mq.slice(0, Math.max(0, mq.length - steps)));
   }, [game.history.length, game.currentPlayer, mode, humanPlayer, botThinking]);
 
   const handleHint = useCallback(() => {
-    if (effectiveWinner !== null || isBotTurn || botThinking) return;
+    if (effectiveWinner !== null || isBotTurn || botThinking || isReplaying) return;
     const best = getBotMove(game, 'master');
     if (best) setHintMove(best);
-  }, [effectiveWinner, isBotTurn, botThinking, game]);
+  }, [effectiveWinner, isBotTurn, botThinking, isReplaying, game]);
 
   const handleModeChange = (nextMode: GameMode) => {
     if (nextMode === mode) return;
@@ -187,21 +248,22 @@ export default function App() {
   };
 
   const statusText = useMemo(() => {
+    if (isReplaying) return `${t.replay} (${replayStep}/${game.history.length})`;
     if (timeoutWinner) return t.timeOut(timeoutWinner);
     if (game.winner === 'X' || game.winner === 'O') return t.winner(game.winner);
     if (game.winner === 'D') return t.draw;
     if (botThinking) return t.botThinking;
     return t.turn(game.currentPlayer);
-  }, [timeoutWinner, game.winner, game.currentPlayer, botThinking, t]);
+  }, [isReplaying, replayStep, game.history.length, timeoutWinner, game.winner, game.currentPlayer, botThinking, t]);
 
   const statusDotClass =
-    effectiveWinner === 'X'
+    displayGame.winner === 'X'
       ? 'x'
-      : effectiveWinner === 'O'
+      : displayGame.winner === 'O'
       ? 'o'
-      : effectiveWinner === 'D'
+      : displayGame.winner === 'D'
       ? 'draw'
-      : game.currentPlayer === 'X'
+      : displayGame.currentPlayer === 'X'
       ? 'x'
       : 'o';
 
@@ -259,7 +321,7 @@ export default function App() {
       <main className="workspace">
         {/* LEFT COLUMN: Real-time Win Probability Chart + Move History */}
         <aside className="left-sidebar">
-          <WinChart points={probHistory} title={t.winChance} />
+          <WinChart points={displayProbHistory} title={t.winChance} />
 
           <div className="panel">
             <h2 className="panel-title">
@@ -274,13 +336,27 @@ export default function App() {
                   .reverse()
                   .map((m, idx) => {
                     const num = game.history.length - idx;
+                    const q = moveQualities[num - 1];
+                    const isActiveStep = replayStep === num;
                     return (
-                      <div key={num} className="history-item">
+                      <div
+                        key={num}
+                        className={`history-item clickable ${isActiveStep ? 'active-step' : ''}`}
+                        onClick={() => setReplayStep(num === game.history.length ? null : num)}
+                      >
                         <span>
                           #{num}{' '}
                           <span className={m.player === 'X' ? 'player-x' : 'player-o'}>
                             {m.player}
                           </span>
+                          {q && (
+                            <span
+                              className={`quality-badge ${q}`}
+                              title={t.qualityLabels[q]}
+                            >
+                              {QUALITY_SYMBOL[q]}
+                            </span>
+                          )}
                         </span>
                         <span>
                           {t.boardNames[m.boardIndex]} → {m.cellIndex + 1}
@@ -293,14 +369,14 @@ export default function App() {
           </div>
         </aside>
 
-        {/* CENTER COLUMN: Game Board */}
+        {/* CENTER COLUMN: Game Board + Replay Controls */}
         <section className="board-column">
           <div className="status-banner">
             <div className="status-main">
               <span className={`status-dot ${statusDotClass}`} />
               <span>{statusText}</span>
             </div>
-            {effectiveWinner === null && (
+            {effectiveWinner === null && !isReplaying && (
               <span className="status-hint">
                 {hintMove
                   ? t.hintLabel(t.boardNames[hintMove.boardIndex], hintMove.cellIndex + 1)
@@ -312,12 +388,13 @@ export default function App() {
           </div>
 
           <div className="macro-board" role="grid" aria-label={t.title}>
-            {game.boards.map((subBoard, bi) => {
-              const subStatus = game.macroBoard[bi];
+            {displayGame.boards.map((subBoard, bi) => {
+              const subStatus = displayGame.macroBoard[bi];
               const isTarget =
-                effectiveWinner === null &&
+                displayGame.winner === null &&
+                !isReplaying &&
                 !isBoardFull(subBoard) &&
-                (game.activeBoard === null || game.activeBoard === bi);
+                (displayGame.activeBoard === null || displayGame.activeBoard === bi);
 
               const subClass = [
                 'sub-board',
@@ -333,11 +410,19 @@ export default function App() {
                 <div key={bi} className={subClass}>
                   {subBoard.map((cell, ci) => {
                     const isLast =
-                      game.lastMove?.boardIndex === bi && game.lastMove?.cellIndex === ci;
+                      displayGame.lastMove?.boardIndex === bi &&
+                      displayGame.lastMove?.cellIndex === ci;
                     const isHint =
-                      hintMove?.boardIndex === bi && hintMove?.cellIndex === ci;
+                      !isReplaying &&
+                      hintMove?.boardIndex === bi &&
+                      hintMove?.cellIndex === ci;
                     const disabled =
-                      !isTarget || cell !== null || isBotTurn || effectiveWinner !== null;
+                      isReplaying ||
+                      !isTarget ||
+                      cell !== null ||
+                      isBotTurn ||
+                      effectiveWinner !== null ||
+                      mode === 'bot-vs-bot';
 
                     return (
                       <button
@@ -368,9 +453,9 @@ export default function App() {
                   {subStatus === 'D' && (
                     <div className="sub-overlay draw-overlay">=</div>
                   )}
-                  {game.subWinLines[bi] && (subStatus === 'X' || subStatus === 'O') && (
+                  {displayGame.subWinLines[bi] && (subStatus === 'X' || subStatus === 'O') && (
                     <StrikeLine
-                      line={game.subWinLines[bi]!}
+                      line={displayGame.subWinLines[bi]!}
                       winner={subStatus}
                       strokeWidth={4.5}
                     />
@@ -379,23 +464,71 @@ export default function App() {
               );
             })}
 
-            {game.macroWinLine && (game.winner === 'X' || game.winner === 'O') && (
-              <StrikeLine
-                line={game.macroWinLine}
-                winner={game.winner}
-                strokeWidth={6}
-              />
-            )}
+            {displayGame.macroWinLine &&
+              (displayGame.winner === 'X' || displayGame.winner === 'O') && (
+                <StrikeLine
+                  line={displayGame.macroWinLine}
+                  winner={displayGame.winner}
+                  strokeWidth={6}
+                />
+              )}
           </div>
+
+          {game.history.length > 0 && (
+            <div className="replay-bar" aria-label={t.replay}>
+              <button
+                className="replay-btn"
+                onClick={() => setReplayStep(0)}
+                disabled={(replayStep ?? game.history.length) === 0}
+              >
+                ⏮
+              </button>
+              <button
+                className="replay-btn"
+                onClick={() =>
+                  setReplayStep(Math.max(0, (replayStep ?? game.history.length) - 1))
+                }
+                disabled={(replayStep ?? game.history.length) === 0}
+              >
+                ◀
+              </button>
+              <input
+                type="range"
+                className="replay-slider"
+                min={0}
+                max={game.history.length}
+                value={replayStep ?? game.history.length}
+                onChange={(e) => {
+                  const val = Number(e.target.value);
+                  setReplayStep(val >= game.history.length ? null : val);
+                }}
+              />
+              <button
+                className="replay-btn"
+                onClick={() => {
+                  const next = (replayStep ?? game.history.length) + 1;
+                  setReplayStep(next >= game.history.length ? null : next);
+                }}
+                disabled={replayStep === null}
+              >
+                ▶
+              </button>
+              <button
+                className="replay-btn"
+                onClick={() => setReplayStep(null)}
+                disabled={replayStep === null}
+              >
+                ⏭
+              </button>
+            </div>
+          )}
         </section>
 
         {/* RIGHT COLUMN: Controls & Session Score */}
         <aside className="sidebar">
           <div className="panel">
-            <h2 className="panel-title">
-              {t.modeLocal} / {t.modeBot}
-            </h2>
-            <div className="segmented">
+            <h2 className="panel-title">{t.modeLocal} / {t.modeBot}</h2>
+            <div className="segmented three">
               <button
                 className={`seg-btn ${mode === 'local' ? 'active' : ''}`}
                 onClick={() => handleModeChange('local')}
@@ -407,6 +540,12 @@ export default function App() {
                 onClick={() => handleModeChange('bot')}
               >
                 {t.modeBot}
+              </button>
+              <button
+                className={`seg-btn ${mode === 'bot-vs-bot' ? 'active' : ''}`}
+                onClick={() => handleModeChange('bot-vs-bot')}
+              >
+                {t.modeBotVsBot}
               </button>
             </div>
 
@@ -443,15 +582,58 @@ export default function App() {
               </>
             )}
 
+            {mode === 'bot-vs-bot' && (
+              <>
+                <span className="field-label">{t.botX}</span>
+                <div className="segmented">
+                  {(['easy', 'medium', 'hard', 'master'] as Difficulty[]).map((d) => (
+                    <button
+                      key={d}
+                      className={`seg-btn ${botXDiff === d ? 'active' : ''}`}
+                      onClick={() => setBotXDiff(d)}
+                    >
+                      {t.diffLabels[d]}
+                    </button>
+                  ))}
+                </div>
+
+                <span className="field-label">{t.botO}</span>
+                <div className="segmented">
+                  {(['easy', 'medium', 'hard', 'master'] as Difficulty[]).map((d) => (
+                    <button
+                      key={d}
+                      className={`seg-btn ${botODiff === d ? 'active' : ''}`}
+                      onClick={() => setBotODiff(d)}
+                    >
+                      {t.diffLabels[d]}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="control-row">
+                  <button
+                    className="icon-btn"
+                    onClick={() => setBotPaused((p) => !p)}
+                    disabled={effectiveWinner !== null}
+                  >
+                    {botPaused ? <Play size={16} /> : <Pause size={16} />}
+                    <span>{botPaused ? t.play : t.pause}</span>
+                  </button>
+                </div>
+              </>
+            )}
+
             <div className="control-row">
-              <button
-                className="icon-btn"
-                onClick={handleHint}
-                disabled={effectiveWinner !== null || isBotTurn || botThinking}
-              >
-                <Lightbulb size={16} />
-                <span>{t.hint}</span>
-              </button>
+              {mode !== 'bot-vs-bot' && (
+                <button
+                  className="icon-btn"
+                  onClick={handleHint}
+                  disabled={effectiveWinner !== null || isBotTurn || botThinking || isReplaying}
+                >
+                  <Lightbulb size={16} />
+                  <span>{t.hint}</span>
+                </button>
+              )}
               <button
                 className="icon-btn"
                 onClick={handleUndo}
@@ -511,7 +693,7 @@ export default function App() {
         </aside>
       </main>
 
-      {(effectiveWinner === 'X' || effectiveWinner === 'O') && (
+      {(effectiveWinner === 'X' || effectiveWinner === 'O') && !isReplaying && (
         <div className="confetti-layer" aria-hidden="true">
           {Array.from({ length: 28 }).map((_, i) => (
             <span
